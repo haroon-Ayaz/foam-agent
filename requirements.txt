@@ -1,0 +1,7 @@
+foamlib>=1.10
+streamlit>=1.40
+pyvista>=0.44
+matplotlib>=3.9
+mcp>=1.10
+numpy>=2.0
+playwright>=1.48

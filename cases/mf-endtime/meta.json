@@ -1,0 +1,1 @@
+{"id": "mf-endtime", "geometry": "manifold", "kind": "numerical", "title": "manifold \u00b7 stopped before converging", "description": "endTime cut to 30 iterations: the run ends cleanly but nowhere near converged."}

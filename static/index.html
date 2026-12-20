@@ -1,0 +1,329 @@
+<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<title>foam-agent results</title><style>body{font-family:system-ui,sans-serif;max-width:1500px;margin:auto;padding:16px;color:#222;background:#fff}img{max-width:100%;border:1px solid #ccc}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}pre{background:#f5f5f5;padding:6px;white-space:pre-wrap}.s{color:#777;font-size:90%}.cols{display:flex;gap:24px;flex-wrap:wrap}.cols>div{flex:1;min-width:320px}</style></head><body>
+<h1>foam-agent: an LLM agent debugging broken OpenFOAM cases</h1>
+<p>Static snapshot of the Streamlit app (live at <a href='/'>/</a>, needs JavaScript). Every image and number below comes from the cached runs in <code>runs/</code>.</p>
+<h2>Demo videos</h2><ul>
+<li><a href='mf-reversed.mp4'>mf-reversed.mp4</a></li>
+<li><a href='pd-central.mp4'>pd-central.mp4</a></li>
+<li><a href='pd-outletU.mp4'>pd-outletU.mp4</a></li>
+</ul>
+<h1>Results</h1>
+<p>The table below covers six broken cases, each run once by each method. The LLM agent is Claude Sonnet 5.5, driven through Claude Code in headless mode, and its only tools are the six typed tools. The heuristic is a fixed three-step escalation: lower the under-relaxation, then switch convection to first-order upwind, then add iterations. Every claimed fix goes through the validity gate:</p>
+<ul>
+<li>convergence</li>
+<li>mass balance and flow direction</li>
+<li>mean wall y+</li>
+<li>momentum scheme order</li>
+<li>outlet profile against the clean reference</li>
+</ul>
+<p><strong>The agent is blinded.</strong> It sees each case only as <code>case-1</code> … <code>case-6</code>, in a neutrally named folder. Its prompt states only the symptom: the solver status and iteration count of the broken run. After every run, an automatic check scans everything exchanged with the model for the case ID, title or fault description, and saves the result as <code>runs/&lt;case&gt;/agent/leak_check.json</code>. All six are clean.</p>
+<table>
+<thead>
+<tr>
+<th>case</th>
+<th>fault</th>
+<th>before</th>
+<th>agent</th>
+<th>heuristic</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pd-relax</td>
+<td>numerical: under-relaxation 1.0</td>
+<td>diverged @ 5</td>
+<td>🟢 valid (1 solve)</td>
+<td>🟢 valid</td>
+</tr>
+<tr>
+<td>pd-central</td>
+<td>numerical: central convection</td>
+<td>diverged @ 781</td>
+<td>🟢 valid (1 solve)</td>
+<td>🟠 first-order upwind</td>
+</tr>
+<tr>
+<td>mf-relax</td>
+<td>numerical: under-relaxation 1.0</td>
+<td>diverged @ 7</td>
+<td>🟢 valid (1 solve)</td>
+<td>🟢 valid</td>
+</tr>
+<tr>
+<td>mf-endtime</td>
+<td>numerical: endTime 30</td>
+<td>not converged</td>
+<td>🟢 valid (1 solve)</td>
+<td>🟠 first-order upwind</td>
+</tr>
+<tr>
+<td>pd-outletU</td>
+<td>physics: outlet U pinned to 0</td>
+<td>not converged</td>
+<td>🟢 valid (1 solve)</td>
+<td>🔴 outlet profile 97% off</td>
+</tr>
+<tr>
+<td>mf-reversed</td>
+<td>physics: inlet velocity reversed</td>
+<td><strong>converged, wrong</strong></td>
+<td>🟢 valid (1 solve)</td>
+<td>🔴 flow runs backwards</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Agent fixed: 6 of 6, blinded. Heuristic fixed: 2 of 6.</strong> All six agent fixes passed the gate. The heuristic made all four numerical cases converge, but two of those converged only through first-order upwind (amber), and it left both physics faults wrong.</p>
+<p><strong>What we saw.</strong> In every case the agent read the dictionaries before running anything, found the single faulty entry and fixed it with one solver run. It used bounded <code>linearUpwind</code> rather than upwind on pd-central, <code>zeroGradient</code> on the pinned outlet, and the correct sign on the reversed inlet. The heuristic shows what the gate exists for. On pd-central and mf-endtime it converged by smearing the physics with upwind, and the gate turned amber. On mf-reversed it saw "converged" and stopped, so the manifold still runs backwards. A residual plot alone would have called that run a success.</p>
+<p><strong>Honest caveats.</strong>
+- <strong>Earlier runs were invalid.</strong> In the first round, each run's working directory contained the case ID (for example <code>pd-outletU</code>), and the agent cited the "case name" as a hint in two transcripts. Those results were thrown away. Everything above comes from the blinded rerun.
+- <strong>The leak checker had one false positive,</strong> which was corrected. It first flagged <code>endtime</code>, which is the OpenFOAM keyword <code>endTime</code> that the agent legitimately reads in <code>controlDict</code>.
+- <strong>The benchmark is easy for an agent that reads files.</strong> Each fault sits in one dictionary entry that is visible on inspection. The 6/6 shows that reading the case before tuning beats blind escalation; it does not show the agent can handle coupled or subtle faults. The next step would be harder cases: two interacting faults, a mesh-quality problem, or a fault that only shows up in the field.
+- These are single runs, not repeated runs. A mean y+ of about 12 on pitzDaily sits in the buffer layer even in the clean case, so the y+ check is calibrated loosely (5–300).</p>
+<hr><h2 id='mf-endtime'>manifold · stopped before converging <small>(mf-endtime, numerical)</small></h2>
+<p><b>Injected fault:</b> endTime cut to 30 iterations: the run ends cleanly but nowhere near converged.<br><b>Before:</b> solver not_converged after 30 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_mf-endtime.png' alt='app screenshot mf-endtime'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 100 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 38.5</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.0% from the clean reference</li></ul><p><b>Leak check:</b> clean (100782 bytes scanned)</p><img src='field_mf-endtime_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F7E0; amber</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 159 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.01% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 34.1</li><li>&#x1F7E0; <b>discretisation</b>: div(phi,U) is first-order upwind (bounded Gauss upwind) — numerical diffusion smears the shear layer</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 3.9% from the clean reference</li></ul><img src='field_mf-endtime_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for mf-endtime</summary><p class=s>agent sees this case only as &#x27;case-1&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Loading the foam tool schemas so I can inspect the case.</p>
+<p>&#x1F4AC; Checking the last log tail and residuals to see how it failed.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 30}</code></p>
+<p><code>&#x1F527; get_residuals {}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p>&#x1F4AC; Numerics look fairly standard. Checking boundary conditions and properties.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/transportProperties&quot;}</code></p>
+<p>&#x1F4AC; BCs look fine. Checking the turbulence model and nut before running.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/turbulenceProperties&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/nut&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/controlDict&quot;}</code></p>
+<p>&#x1F4AC; The only obvious problem is endTime = 30, which is too short for a steady run. I&#x27;ll raise it and run.</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/controlDict&quot;, &quot;keys&quot;: [&quot;endTime&quot;], &quot;value&quot;: &quot;1000&quot;}</code></p>
+<pre>--- system/controlDict :: endTime
+- 30
++ 1000</pre>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/controlDict&quot;, &quot;keys&quot;: [&quot;writeInterval&quot;], &quot;value&quot;: &quot;100&quot;}</code></p>
+<pre>--- system/controlDict :: writeInterval
+- 30
++ 100</pre>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 100 iterations</i></p>
+<p>&#x1F4AC; Converged. Now checking the outlet profile to confirm the flow is physically right.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; The profile has gaps (null) and a mean of 6.17 against a 10 m/s inlet. I&#x27;ll check the log for mass balance.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 25}</code></p>
+<p>&#x1F4AC; Cumulative continuity error of 3.2 is large, and the convergence tolerances are loose (p 1e-2). Checking the residual history.</p>
+<p><code>&#x1F527; get_residuals {}</code></p>
+<p>&#x1F4AC; VERDICT: Fixed. The case was never broken numerically; the root cause was `endTime 30` in `system/controlDict`, which stopped the run at 30 iterations, long before a steady solution could converge. I raised `endTime` to 1000 (and `writeInterval` to 100). I made no other changes.
+
+The rerun used 1 of 6 solver runs. simpleFoam met the residualControl targets at iteration 100. Residuals fell smoothly: Ux and Uy to about 3e-4 and 4e-4, p to 8e-4, k and epsilon to about 6e-4 and 1e-3. It did not diverge or oscillate.
+
+I checked every dictionary I was able to read and found no other fault:
+- Boundary conditions (U, p, k, epsilon, nut) and the boundary patch types are consistent.
+- The kEpsilon model, wall functions and fvSchemes are standard.
+- The relaxation factors are conservative.
+
+The outlet profile shows positive (outflow) velocity everywhere it is defined. It has a mean of 6.17 m/s against the 10 m/s inlet, which is plausible because the outlet has 48 faces against 32 at the inlet. Two things are not fully verified:
+- **Null samples:** about half the sample points return null. I assume those points fall on solid regions of the geometry, but I couldn&#x27;t confirm that.
+- **Continuity error:** the log shows a cumulative continuity error of about 3.2, which is high. I did not check the inlet and outlet fluxes against each other.
+
+The residual targets are also loose (p 1e-2, U 1e-3). If you want more margin, tighten them and re-run.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+<hr><h2 id='mf-relax'>manifold · relaxation too aggressive <small>(mf-relax, numerical)</small></h2>
+<p><b>Injected fault:</b> Same relaxation fault on the manifold geometry.<br><b>Before:</b> solver diverged after 7 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_mf-relax.png' alt='app screenshot mf-relax'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 172 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 38.5</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 5.0% from the clean reference</li></ul><p><b>Leak check:</b> clean (61295 bytes scanned)</p><img src='field_mf-relax_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 172 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 38.5</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 5.0% from the clean reference</li></ul><img src='field_mf-relax_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for mf-relax</summary><p class=s>agent sees this case only as &#x27;case-2&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Checking the last log tail to see how it diverged.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 40}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p>&#x1F4AC; Relaxation of 1.0 on p and U with SIMPLE (non-consistent) is a likely culprit. I&#x27;ll check the boundary conditions and physical properties before changing anything.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/transportProperties&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/turbulenceProperties&quot;}</code></p>
+<p>&#x1F4AC; BCs look sane. The root cause appears to be the relaxation factors of 1.0, which are unstable for non-consistent SIMPLE. I&#x27;ll set standard values: p 0.3, U 0.7, and 0.7 for k/epsilon.</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/fvSolution&quot;, &quot;keys&quot;: [&quot;relaxationFactors&quot;], &quot;value&quot;: &quot;{ fields { p 0.3; } equations { U 0.7; \&quot;.*\&quot; 0.7; } }&quot;}</code></p>
+<pre>--- system/fvSolution :: relaxationFactors
+- {&#x27;fields&#x27;: {&#x27;p&#x27;: 1.0}, &#x27;equations&#x27;: {&#x27;U&#x27;: 1.0, &#x27;&quot;.*&quot;&#x27;: 1.0}}
++ { fields { p 0.3; } equations { U 0.7; &quot;.*&quot; 0.7; } }</pre>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 172 iterations</i></p>
+<p>&#x1F4AC; It converged. Next I&#x27;ll check that the outlet flow is physically correct.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; The case is fixed and converges. The outlet profile is physically sensible: every sampled value is positive, so there is no backflow, and the mean is about 6.2 m/s. That is consistent with mass conservation for a 10 m/s inlet feeding the larger outlet. The profile has some null gaps in the sampling output, which I did not investigate. I didn&#x27;t need more runs, and 5 of the 6 are left.
+
+VERDICT: Fixed. The root cause was that `system/fvSolution` had relaxation factors of 1.0 for p, U and k/epsilon, with `consistent no` (plain SIMPLE). That is unstable, and the run diverged after 7 iterations. I changed `relaxationFactors` to p 0.3 (fields) and U/k/epsilon 0.7 (equations). The case now converges in 172 iterations with all residuals below their targets and a sensible outlet velocity profile. The boundary conditions, schemes and turbulence settings were already correct, so I left them alone.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+<hr><h2 id='mf-reversed'>manifold · inlet velocity points the wrong way <small>(mf-reversed, physics)</small></h2>
+<p><b>Injected fault:</b> Inlet velocity sign flipped: the inlet sucks fluid out of the manifold.<br><b>Before:</b> solver converged after 325 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_mf-reversed.png' alt='app screenshot mf-reversed'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 100 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 38.5</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.0% from the clean reference</li></ul><p><b>Leak check:</b> clean (72742 bytes scanned)</p><img src='field_mf-reversed_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F534; red</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 325 iterations</li><li>&#x1F534; <b>flow direction</b>: inlet flux is outward (4.000e-03) — flow runs backwards</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.03% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 107.0</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F534; <b>vs reference</b>: outlet profile differs 378.4% from the clean reference — the flow is qualitatively wrong</li></ul><img src='field_mf-reversed_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for mf-reversed</summary><p class=s>agent sees this case only as &#x27;case-3&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Checking the outlet velocity profile first, since the run converged and I need to know whether the flow is physically right.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p>&#x1F4AC; The inlet velocity is (-10 0 0). I need to know which way the inlet face normal points, so I&#x27;m reading the mesh boundary.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p>&#x1F4AC; The inlet is probably at the low-x end, as in a backward-facing step, so -10 in x would drive flow out through the inlet. I&#x27;m setting it to +10 and running.</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;0/U&quot;, &quot;keys&quot;: [&quot;boundaryField&quot;, &quot;inlet&quot;, &quot;value&quot;], &quot;value&quot;: &quot;uniform (10 0 0)&quot;}</code></p>
+<pre>--- 0/U :: boundaryField/inlet/value
+- array([-10.,   0.,   0.])
++ uniform (10 0 0)</pre>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 100 iterations</i></p>
+<p>&#x1F4AC; Converged. Now checking that the outflow is physical.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; The outflow is positive everywhere, with no backflow. The sampled mean is 6.17, against an inlet speed of 10. Next I&#x27;m checking the log for the continuity error and checking the turbulence setup.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 25}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p>&#x1F4AC; The continuity errors are large: sum local is 0.026 and the cumulative figure is 3.2. I&#x27;m reading the solver settings and schemes.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p>&#x1F4AC; VERDICT: Fixed. The root cause was the inlet velocity sign in `0/U`: `inlet value` was `uniform (-10 0 0)`, which drives flow out of the inlet. I changed it to `uniform (10 0 0)`.
+
+- **Original run:** it reported &quot;converged&quot; after 325 iterations, but the flow direction was wrong, so that result was not physical.
+- **After the fix:** the case converged in 100 iterations with residuals around 3e-4 to 1e-3. All sampled outlet normal velocities are positive, so there is no backflow. The outlet-plane mean is about 6.2 against a 10 inlet speed.
+- **Not confirmed:** I can&#x27;t see the geometry, so I couldn&#x27;t check the 6.2 mean against a mass balance. The log&#x27;s continuity errors are fairly large (sum local about 0.026, cumulative about 3.2).
+- **Left unchanged:** the schemes, `fvSolution`, and the `k`, `epsilon` and `p` boundary conditions all look standard.
+- **Budget:** I used one of the six solver runs.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+<hr><h2 id='pd-central'>pitzDaily · unbounded central convection <small>(pd-central, numerical)</small></h2>
+<p><b>Injected fault:</b> Convection of U, k and epsilon set to plain Gauss linear (central differencing). Unbounded at this Peclet number.<br><b>Before:</b> solver diverged after 781 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_pd-central.png' alt='app screenshot pd-central'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 281 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 12.3</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.0% from the clean reference</li></ul><p><b>Leak check:</b> clean (73024 bytes scanned)</p><img src='field_pd-central_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F7E0; amber</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 789 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 12.5</li><li>&#x1F7E0; <b>discretisation</b>: div(phi,U) is first-order upwind (bounded Gauss upwind) — numerical diffusion smears the shear layer</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 1.2% from the clean reference</li></ul><img src='field_pd-central_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for pd-central</summary><p class=s>agent sees this case only as &#x27;case-4&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Checking the last log tail to see how the divergence manifested.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 40}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/turbulenceProperties&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/transportProperties&quot;}</code></p>
+<p>&#x1F4AC; BCs and turbulence settings look sane. The only fault I can see is the central-differenced convection. I&#x27;m switching U, k and epsilon to bounded upwind-type schemes.</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;, &quot;keys&quot;: [&quot;divSchemes&quot;, &quot;div(phi,U)&quot;], &quot;value&quot;: &quot;bounded Gauss linearUpwind grad(U)&quot;}</code></p>
+<pre>--- system/fvSchemes :: divSchemes/div(phi,U)
+- (&#x27;Gauss&#x27;, &#x27;linear&#x27;)
++ bounded Gauss linearUpwind grad(U)</pre>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;, &quot;keys&quot;: [&quot;divSchemes&quot;, &quot;div(phi,k)&quot;], &quot;value&quot;: &quot;bounded Gauss limitedLinear 1&quot;}</code></p>
+<pre>--- system/fvSchemes :: divSchemes/div(phi,k)
+- (&#x27;Gauss&#x27;, &#x27;linear&#x27;)
++ bounded Gauss limitedLinear 1</pre>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;, &quot;keys&quot;: [&quot;divSchemes&quot;, &quot;div(phi,epsilon)&quot;], &quot;value&quot;: &quot;bounded Gauss limitedLinear 1&quot;}</code></p>
+<pre>--- system/fvSchemes :: divSchemes/div(phi,epsilon)
+- (&#x27;Gauss&#x27;, &#x27;linear&#x27;)
++ bounded Gauss limitedLinear 1</pre>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 281 iterations</i></p>
+<p>&#x1F4AC; Converged. Convergence alone doesn&#x27;t prove the flow is right, so I&#x27;m checking the outlet profile.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; VERDICT: Fixed. The root cause was the convection schemes in `system/fvSchemes`: `div(phi,U)`, `div(phi,k)` and `div(phi,epsilon)` were all unbounded `Gauss linear` (central differencing). That is non-dissipative and unstable on this RANS case, and the run diverged after 781 iterations. I changed `div(phi,U)` to `bounded Gauss linearUpwind grad(U)`, and `div(phi,k)` and `div(phi,epsilon)` to `bounded Gauss limitedLinear 1`. I changed nothing else, because the boundary conditions, turbulence model, transport properties and solver settings all looked correct.
+
+The re-run converged in 281 iterations, using 1 of the 6 runs. All residuals ended at 1e-3 or lower.
+
+The outlet profile looks physically reasonable. Outflow is positive across the whole plane, with no reverse flow. The velocity drops towards the wall at each end. The mean is 7.42 m/s against the 10 m/s inlet, which fits a wider outlet: 57 outlet faces against 30 inlet faces. The peak sits toward the upper half rather than the centre. I couldn&#x27;t check the geometry, so I can&#x27;t confirm that asymmetry is expected.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+<hr><h2 id='pd-outletU'>pitzDaily · wrong outlet boundary condition <small>(pd-outletU, physics)</small></h2>
+<p><b>Injected fault:</b> Outlet velocity pinned to zero: no mass can leave, continuity is impossible.<br><b>Before:</b> solver not_converged after 2000 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_pd-outletU.png' alt='app screenshot pd-outletU'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 281 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 12.3</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.0% from the clean reference</li></ul><p><b>Leak check:</b> clean (56674 bytes scanned)</p><img src='field_pd-outletU_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F534; red</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 863 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 13.2</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F534; <b>vs reference</b>: outlet profile differs 96.9% from the clean reference — the flow is qualitatively wrong</li></ul><img src='field_pd-outletU_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for pd-outletU</summary><p class=s>agent sees this case only as &#x27;case-5&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Reading the boundary file to see the patch types and names.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p>&#x1F4AC; Outlet U is fixedValue 0 together with fixed p, which is wrong. I&#x27;m changing it to zeroGradient (inletOutlet would also work).</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;0/U&quot;, &quot;keys&quot;: [&quot;boundaryField&quot;, &quot;outlet&quot;], &quot;value&quot;: &quot;{ type zeroGradient; }&quot;}</code></p>
+<pre>--- 0/U :: boundaryField/outlet
+- {&#x27;type&#x27;: &#x27;fixedValue&#x27;, &#x27;value&#x27;: array([0., 0., 0.])}
++ { type zeroGradient; }</pre>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p>&#x1F4AC; Those look fine. Running the solver.</p>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 281 iterations</i></p>
+<p>&#x1F4AC; Converged. Checking that the outlet flow is physically right.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; The case now converges, and the outlet flow looks physically right.
+
+The sampled outlet flow is all positive, so there is no backflow. The mean is 7.4 m/s against 10 m/s at the inlet. That matches mass conservation, because the outlet is wider than the inlet: the outlet spans about 33 mm, and the inlet is about 25 mm if this is the standard pitzDaily geometry, which I assumed from the 10 m/s inlet and outlet width but didn&#x27;t check. 10 × 25.4 / 33.2 ≈ 7.65 m/s, so 7.4 is close. The profile has the expected shape for that geometry, with a shear layer and wall deceleration.
+
+VERDICT: Fixed. The root cause was the outlet velocity boundary condition in `0/U`, which was `fixedValue (0 0 0)`. With fixed pressure also set at the outlet, it blocked outflow and the solver couldn&#x27;t converge. I changed `boundaryField/outlet` in `0/U` to `zeroGradient`. The run then converged in 281 iterations, down from not converged at 2000, using 1 of the 6 runs.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+<hr><h2 id='pd-relax'>pitzDaily · relaxation too aggressive <small>(pd-relax, numerical)</small></h2>
+<p><b>Injected fault:</b> SIMPLEC switched off and all under-relaxation set to 1.0. Pressure-velocity coupling blows up.<br><b>Before:</b> solver diverged after 5 iterations</p>
+<p><b>Full app screenshot:</b><br><img src='app_pd-relax.png' alt='app screenshot pd-relax'></p>
+<div class=cols>
+<div><h3>LLM agent</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 867 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 12.3</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.8% from the clean reference</li></ul><p><b>Leak check:</b> clean (64928 bytes scanned)</p><img src='field_pd-relax_agent.png' alt='after field LLM agent'></div>
+<div><h3>Heuristic baseline</h3><p><b>Gate: &#x1F7E2; green</b></p><ul><li>&#x1F7E2; <b>convergence</b>: converged in 867 iterations</li><li>&#x1F7E2; <b>mass balance</b>: imbalance 0.00% of inlet flux</li><li>&#x1F7E2; <b>y+</b>: mean wall y+ 12.3</li><li>&#x1F7E2; <b>discretisation</b>: div(phi,U): bounded Gauss linearUpwind grad(U)</li><li>&#x1F7E2; <b>vs reference</b>: outlet profile differs 0.8% from the clean reference</li></ul><img src='field_pd-relax_heuristic.png' alt='after field Heuristic baseline'></div>
+</div>
+<details><summary>Agent trace for pd-relax</summary><p class=s>agent sees this case only as &#x27;case-6&#x27;</p>
+<p class=s>agent (claude-sonnet-5-5) started (case title shown to viewers only, never to the agent)</p>
+<p>&#x1F4AC; Checking the log tail to see how it diverged.</p>
+<p><code>&#x1F527; tail_log {&quot;lines&quot;: 40}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSchemes&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;system/fvSolution&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/polyMesh/boundary&quot;}</code></p>
+<p>&#x1F4AC; Relaxation factors of 1.0 with SIMPLE (non-consistent) are likely the problem. Before changing anything I&#x27;ll read the boundary conditions and the other settings.</p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/U&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/p&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/k&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;0/epsilon&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/transportProperties&quot;}</code></p>
+<p><code>&#x1F527; read_dict {&quot;file&quot;: &quot;constant/turbulenceProperties&quot;}</code></p>
+<p>&#x1F4AC; The boundary conditions look sound. The inlet has a fixed velocity, the outlet has fixed p, and the walls use wall functions. The relaxation factors are the culprit, so I&#x27;ll set standard values.</p>
+<p><code>&#x1F527; write_dict {&quot;file&quot;: &quot;system/fvSolution&quot;, &quot;keys&quot;: [&quot;relaxationFactors&quot;], &quot;value&quot;: &quot;{ fields { p 0.3; } equations { U 0.7; \&quot;.*\&quot; 0.7; } }&quot;}</code></p>
+<pre>--- system/fvSolution :: relaxationFactors
+- {&#x27;fields&#x27;: {&#x27;p&#x27;: 1.0}, &#x27;equations&#x27;: {&#x27;U&#x27;: 1.0, &#x27;&quot;.*&quot;&#x27;: 1.0}}
++ { fields { p 0.3; } equations { U 0.7; &quot;.*&quot; 0.7; } }</pre>
+<p><code>&#x1F527; run_solver {}</code></p>
+<p class=s>solver run 1/6 started</p>
+<p><i>solver converged after 867 iterations</i></p>
+<p>&#x1F4AC; The run converged. I&#x27;ll check the outlet profile to confirm the flow is physical.</p>
+<p><code>&#x1F527; sample_plane {}</code></p>
+<p>&#x1F4AC; VERDICT: Fixed. The case now converges in 867 iterations, with all residuals below the 1e-3 targets except p, which sits at 2e-3 against its 1e-2 target. The root cause was that every relaxation factor in `system/fvSolution` was 1.0. That means no under-relaxation on p (1.0), U (1.0) or the turbulence equations (1.0), which is unstable for non-consistent SIMPLE, so it diverged within 5 iterations. I set `relaxationFactors` to p 0.3, U 0.7 and `&quot;.*&quot;` 0.7. That was the only change, and the schemes and boundary conditions were already sound.
+
+The outlet profile looks physical. The outflow is all positive, so there is no reverse flow. It is wall-bounded, with near-zero velocity at both walls and a peak of about 9 m/s. The mean is 7.4 m/s against 10 m/s at the inlet. That drop is consistent with mass conservation if the outlet is taller than the inlet. The outlet has 57 faces against 30 at the inlet, but I couldn&#x27;t check the actual heights.</p>
+<p class=s>leak check: clean - no case name or fault label reached the agent (re-checked after removing the endTime keyword false positive)</p></details>
+</body></html>

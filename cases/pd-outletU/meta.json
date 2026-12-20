@@ -1,0 +1,1 @@
+{"id": "pd-outletU", "geometry": "pitzDaily", "kind": "physics", "title": "pitzDaily \u00b7 wrong outlet boundary condition", "description": "Outlet velocity pinned to zero: no mass can leave, continuity is impossible."}

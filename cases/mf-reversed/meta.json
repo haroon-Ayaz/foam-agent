@@ -1,0 +1,1 @@
+{"id": "mf-reversed", "geometry": "manifold", "kind": "physics", "title": "manifold \u00b7 inlet velocity points the wrong way", "description": "Inlet velocity sign flipped: the inlet sucks fluid out of the manifold."}

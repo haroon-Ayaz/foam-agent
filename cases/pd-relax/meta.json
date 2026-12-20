@@ -1,0 +1,1 @@
+{"id": "pd-relax", "geometry": "pitzDaily", "kind": "numerical", "title": "pitzDaily \u00b7 relaxation too aggressive", "description": "SIMPLEC switched off and all under-relaxation set to 1.0. Pressure-velocity coupling blows up."}
